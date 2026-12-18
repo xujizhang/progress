@@ -14,19 +14,37 @@ button{margin-top:10px;padding:8px 18px;font:inherit;border:0;border-radius:8px;
 </style>
 </head>
 <body>
-<div id="box"><div id="m">Loading&hellip;</div><form id="f"><input id="k" autocomplete="off" spellcheck="false" placeholder="Access code"><button type="submit">Open</button></form></div>
+<div id="box"><div id="m">Loading&hellip;</div><button id="r" type="button" style="display:none">Retry</button><form id="f"><input id="k" autocomplete="off" spellcheck="false" placeholder="Access code"><button type="submit">Open</button></form></div>
 <script>
 (function () {
   'use strict';
-  var m = document.getElementById('m'), f = document.getElementById('f'), SK = 'pv-key', buf = null;
+  var m = document.getElementById('m'), f = document.getElementById('f'), rb = document.getElementById('r'), SK = 'pv-key', buf = null, last = null;
+  var N = 54823;   // p.bin 的字节数，打包时写进来：下载完对不上就是断线，不是访问码错（HW 12-18）
+  function mb(x) { return (x / 1048576).toFixed(1); }
+  function fail(msg) { m.textContent = msg; f.style.display = 'none'; rb.style.display = 'inline-block'; }
   function pick(s) { var r = /(?:^|[#&?\s])k=([A-Za-z0-9]{4,32})/.exec('#' + (s || '')); return r ? r[1].toLowerCase() : null; }
   function ask(msg) { m.textContent = msg; f.style.display = 'block'; }
   function stored() { try { return sessionStorage.getItem(SK); } catch (e) { return null; } }
   function load() {
     if (buf) return Promise.resolve(buf);
-    return fetch('p.bin', { cache: 'no-store' }).then(function (r) {
-      if (!r.ok) throw new Error('fetch ' + r.status); return r.arrayBuffer();
-    }).then(function (ab) { buf = new Uint8Array(ab); return buf; });
+    // no-cache：每次都向服务器核对，没变就回 304 不重下。读流是为了显示进度；总量用 N（Content-Length 是压缩后的长度）。
+    return fetch('p.bin', { cache: 'no-cache' }).then(function (r) {
+      if (!r.ok) throw new Error('http ' + r.status);
+      if (!r.body || !r.body.getReader) return r.arrayBuffer().then(function (ab) { return new Uint8Array(ab); });
+      var rd = r.body.getReader(), parts = [], got = 0;
+      function step() {
+        return rd.read().then(function (x) {
+          if (x.done) { var out = new Uint8Array(got), o = 0; parts.forEach(function (q) { out.set(q, o); o += q.length; }); return out; }
+          parts.push(x.value); got += x.value.length;
+          if (N > 0) m.textContent = 'Loading… ' + Math.min(99, Math.floor(got * 100 / N)) + '% (' + mb(got) + ' / ' + mb(N) + ' MB)';
+          return step();
+        });
+      }
+      return step();
+    }, function (e) { throw new Error('net ' + (e && e.message)); }).then(function (b) {
+      if (N > 0 && b.length !== N) throw new Error('short ' + b.length);
+      buf = b; return buf;
+    }, function (e) { throw /^(http|net) /.test(String(e && e.message)) ? e : new Error('net ' + (e && e.message)); });
   }
   function show(pt, key) {
     var dv = new DataView(pt.buffer, pt.byteOffset, pt.byteLength);
@@ -42,7 +60,7 @@ button{margin-top:10px;padding:8px 18px;font:inherit;border:0;border-radius:8px;
   function open1(key) {
     if (!key) { ask('This is a private preview. Please open it with the full link, or enter the access code.'); return; }
     if (!(window.crypto && crypto.subtle && window.TextDecoder)) { m.textContent = 'This browser cannot open the preview. Please try a recent Chrome, Edge, Safari or Firefox.'; return; }
-    m.textContent = 'Loading…'; f.style.display = 'none';
+    last = key; m.textContent = 'Loading…'; f.style.display = 'none'; rb.style.display = 'none';
     load().then(function (b) {
       if (new TextDecoder().decode(b.subarray(0, 4)) !== 'PV2\u0000') throw new Error('format');
       var it = new DataView(b.buffer, b.byteOffset, b.byteLength).getUint32(20), enc = new TextEncoder();
@@ -52,11 +70,14 @@ button{margin-top:10px;padding:8px 18px;font:inherit;border:0;border-radius:8px;
         return crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.subarray(24, 36), additionalData: enc.encode('PV2') }, ck, b.subarray(36));
       });
     }).then(function (pt) { show(new Uint8Array(pt), key); }).catch(function (e) {
+      var s = String(e && e.message);
+      if (/^short /.test(s)) { fail('The download was interrupted (' + mb(+s.slice(6)) + ' of ' + mb(N) + ' MB). Please retry.'); return; }
+      if (/^(http|net) /.test(s)) { fail('The page could not be loaded. Please check the connection and retry.'); return; }
       try { sessionStorage.removeItem(SK); } catch (x) {}
-      if (/fetch/.test(String(e && e.message))) { m.textContent = 'The page could not be loaded. Please refresh.'; return; }
       ask('The access code does not match. Please enter it again, or open the full link.');
     });
   }
+  rb.addEventListener('click', function () { open1(last); });
   f.addEventListener('submit', function (e) {
     e.preventDefault(); var v = document.getElementById('k').value.trim(), k = pick(v) || (/^[A-Za-z0-9]{4,32}$/.test(v) ? v.toLowerCase() : null);
     if (k) { history.replaceState(null, '', '#k=' + k); open1(k); } else ask('That does not look like an access code.');
