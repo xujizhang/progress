@@ -19,7 +19,7 @@ button{margin-top:10px;padding:8px 18px;font:inherit;border:0;border-radius:8px;
 (function () {
   'use strict';
   var m = document.getElementById('m'), f = document.getElementById('f'), rb = document.getElementById('r'), SK = 'pv-key', buf = null, last = null;
-  var N = 71473;   // p.bin 的字节数，打包时写进来：下载完对不上就是断线，不是访问码错（HW 12-18）
+  var N = 71615;   // p.bin 的字节数，打包时写进来：下载完对不上就是断线，不是访问码错（HW 12-18）
   function mb(x) { return (x / 1048576).toFixed(1); }
   function fail(msg) { m.textContent = msg; f.style.display = 'none'; rb.style.display = 'inline-block'; }
   function pick(s) { var r = /(?:^|[#&?\s])k=([A-Za-z0-9]{4,32})/.exec('#' + (s || '')); return r ? r[1].toLowerCase() : null; }
